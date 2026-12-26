@@ -1,0 +1,25 @@
+[package]
+name = "maker-keeper"
+description = "Keeps an atomic-swap maker's offers live, priced and backed, and records the evidence"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# Builds `maker-keeper-mock`, the in-memory maker used by the demo.
+mock = ["maker-keeper-core/mock"]
+
+[dependencies]
+maker-keeper-core = { path = "../rust-lib/core" }
+clap = { version = "4", features = ["derive", "env"] }
+serde_json = "1"
+
+[[bin]]
+name = "maker-keeper"
+path = "src/main.rs"
+
+[[bin]]
+name = "maker-keeper-mock"
+path = "src/bin/mock.rs"
+required-features = ["mock"]

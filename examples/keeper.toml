@@ -1,0 +1,51 @@
+# maker-keeper configuration
+#
+# The keeper talks to your maker over its owner socket. That socket has
+# owner-level control, including methods that move funds. The keeper itself
+# only reads state, saves route terms, and publishes or withdraws offers.
+
+[maker]
+socket = "/run/lez/maker/node.sock"
+timeout_seconds = 120
+# Shown in reports only.
+# public_key = "02..."
+
+[keeper]
+state_dir = "/var/lib/maker-keeper"
+tick_seconds = 30
+# A full snapshot goes to the journal at least this often.
+heartbeat_seconds = 300
+# The keeper only withdraws offers whose id starts with this prefix.
+id_prefix = "mk"
+
+[limits]
+# Stop offering while this many swaps are open. 0 = no limit.
+max_open_swaps = 3
+pause_on_attention = true
+pause_when_degraded = true
+
+# One block per route you want kept alive.
+[[route]]
+pair = "Bitcoin"
+direction = "TakerSellsForeign"   # takers pay BTC, you pay out LEZ
+target_offers = 1
+renew_before_seconds = 120
+# Leave these three out to use the configuration already saved on the maker.
+minimum_foreign_units = 10000
+maximum_foreign_units = 100000
+offer_ttl_seconds = 3600
+
+# Optional: follow a reference price with a spread.
+[route.price]
+# Your own price source writes this file:
+#   {"lez_units": 100000, "foreign_units": 1000, "observed_at_unix_seconds": 1798293785}
+reference_file = "/var/lib/maker-keeper/btc-lez.json"
+reference_max_age_seconds = 900
+spread_bps = 50
+foreign_units_per_lot = 1000
+min_change_bps = 10
+
+# Optional: balance guard for the asset you fund on this route (LEZ here).
+[route.inventory]
+warn_below = 50000000
+fee_reserve = 1000000

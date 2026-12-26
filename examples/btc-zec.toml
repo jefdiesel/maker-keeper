@@ -1,0 +1,83 @@
+# Two pairs, both directions: the shape LP-0028 asks an operator to keep up.
+#
+# Units are each chain's smallest: satoshis, zatoshis, LEZ atomic units.
+# A price is "LEZ units per lot of foreign units" and does not flip with
+# direction; the spread is applied on whichever side favours the maker.
+
+[maker]
+socket = "/run/lez/maker/node.sock"
+
+[keeper]
+state_dir = "/var/lib/maker-keeper"
+tick_seconds = 30
+heartbeat_seconds = 300
+alerts_file = "/var/lib/maker-keeper/alerts.jsonl"
+
+[limits]
+max_open_swaps = 4
+pause_on_attention = true
+pause_when_degraded = true
+
+# --- BTC/LEZ ---------------------------------------------------------------
+
+[[route]]
+pair = "Bitcoin"
+direction = "TakerSellsForeign"   # takers pay BTC, the maker pays LEZ
+target_offers = 1
+renew_before_seconds = 120
+minimum_foreign_units = 10000
+maximum_foreign_units = 100000
+offer_ttl_seconds = 3600
+[route.price]
+reference_file = "/var/lib/maker-keeper/btc-lez.json"
+spread_bps = 50
+foreign_units_per_lot = 1000
+min_change_bps = 10
+[route.inventory]            # the maker funds LEZ here
+warn_below = 50000000
+fee_reserve = 1000000
+
+[[route]]
+pair = "Bitcoin"
+direction = "TakerSellsLez"       # takers pay LEZ, the maker pays BTC
+target_offers = 1
+renew_before_seconds = 120
+minimum_foreign_units = 10000
+maximum_foreign_units = 100000
+offer_ttl_seconds = 3600
+[route.price]
+reference_file = "/var/lib/maker-keeper/btc-lez.json"
+spread_bps = 50
+foreign_units_per_lot = 1000
+min_change_bps = 10
+[route.inventory]            # the maker funds BTC here
+warn_below = 500000
+fee_reserve = 5000
+
+# --- tZEC/LEZ --------------------------------------------------------------
+
+[[route]]
+pair = "Zcash"
+direction = "TakerSellsForeign"   # takers pay ZEC, the maker pays LEZ
+minimum_foreign_units = 1000000
+maximum_foreign_units = 10000000
+offer_ttl_seconds = 3600
+[route.price]
+reference_file = "/var/lib/maker-keeper/zec-lez.json"
+spread_bps = 75
+foreign_units_per_lot = 100000
+min_change_bps = 10
+
+[[route]]
+pair = "Zcash"
+direction = "TakerSellsLez"       # takers pay LEZ, the maker pays ZEC
+minimum_foreign_units = 1000000
+maximum_foreign_units = 10000000
+offer_ttl_seconds = 3600
+[route.price]
+reference_file = "/var/lib/maker-keeper/zec-lez.json"
+spread_bps = 75
+foreign_units_per_lot = 100000
+min_change_bps = 10
+[route.inventory]            # one mature, uncommitted ZEC output funds one swap
+fee_reserve = 10000

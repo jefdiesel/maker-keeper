@@ -1,0 +1,27 @@
+[package]
+name = "maker-keeper-core"
+description = "Operator automation for a Logos atomic-swap maker: offer keep-alive, repricing, inventory and exposure guards, and an evidence journal"
+# Written out rather than inherited: inside the Logos builder's sandbox this
+# crate is built without the repository's workspace around it.
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/yeziR4/maker-keeper"
+
+[features]
+# The in-memory maker used by the tests, the demo and `maker-keeper-mock`.
+mock = []
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["raw_value"] }
+toml = "0.8"
+sha2 = "0.10"
+
+[[test]]
+name = "engine"
+required-features = ["mock"]
+
+[[test]]
+name = "transport"
+required-features = ["mock"]

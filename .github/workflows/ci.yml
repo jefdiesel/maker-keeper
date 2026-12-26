@@ -1,0 +1,79 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Unit and integration tests
+        run: cargo test --workspace --features mock --locked
+      # The full walk-through over a Unix socket, the way a real maker serves
+      # its owner API. Fails if any step or the journal check fails.
+      - name: End-to-end demo against the mock maker
+        if: runner.os != 'Windows'
+        run: ./demo.sh
+
+  module:
+    name: Logos module (.lgx)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Build the module package
+        run: nix build .#lgx -o lgx --print-build-logs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: maker_keeper-lgx
+          path: lgx/*.lgx
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Load the module in logoscore and drive it against the mock maker
+        run: |
+          set -euo pipefail
+          cargo build --quiet -p maker-keeper --features mock
+          nix build 'github:logos-co/logos-logoscore-cli#ctl' --out-link ./logos
+          RUN="$PWD/module-run"; mkdir -p "$RUN/home"
+          ./target/debug/maker-keeper-mock serve --socket "$RUN/maker.sock" &
+          sleep 1
+          cat > "$RUN/keeper.toml" <<CFG
+          [maker]
+          socket = "$RUN/maker.sock"
+          [keeper]
+          state_dir = "$RUN/state"
+          [[route]]
+          pair = "Bitcoin"
+          direction = "TakerSellsForeign"
+          minimum_foreign_units = 10000
+          maximum_foreign_units = 100000
+          offer_ttl_seconds = 3600
+          [route.price]
+          reference_lez_units = 100000
+          reference_foreign_units = 1000
+          spread_bps = 50
+          foreign_units_per_lot = 1000
+          CFG
+          sed -i 's/^          //' "$RUN/keeper.toml"
+          CTL="./logos/bin/logosctl --config-dir $RUN/session"
+          HOME="$RUN/home" $CTL daemon start --detach
+          $CTL install lgx/*.lgx -y
+          $CTL module load maker_keeper
+          $CTL call maker_keeper configure "$RUN/keeper.toml" | tee "$RUN/configure.out"
+          grep -q 'Bitcoin/TakerSellsForeign' "$RUN/configure.out"
+          $CTL call maker_keeper tick | tee "$RUN/tick.out"
+          grep -q 'publish' "$RUN/tick.out"
+          # The proof is on the maker's side: one live offer, published by the module.
+          ./target/debug/maker-keeper-mock call --socket "$RUN/maker.sock" maker_offer_list '{"states":["active"]}' | tee "$RUN/offers.out"
+          grep -q '"mk-o-' "$RUN/offers.out"
+          $CTL call maker_keeper verify_journal

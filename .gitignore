@@ -1,0 +1,9 @@
+target/
+result
+result-*
+lib/
+rust-lib/target/
+rust-lib/generated/
+logos-rust-sdk-src
+demo-run/
+maker-keeper-state/

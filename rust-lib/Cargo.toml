@@ -1,0 +1,29 @@
+[package]
+name = "maker_keeper"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+# Standalone crate, built by logos-module-builder. The empty workspace keeps
+# cargo from adopting the repository's workspace, and `core` is excluded so the
+# repository workspace can own it (the CLI depends on it too).
+[workspace]
+exclude = ["core"]
+
+[lib]
+crate-type = ["staticlib"]
+
+# Cargo.lock is committed: the builder feeds it to buildRustPackage. To
+# regenerate it after changing dependencies, stage the SDK the path dependency
+# below points at, then resolve against it:
+#   nix build github:logos-co/logos-module-builder#rust-sdk-src -o logos-rust-sdk-src
+#   (cd rust-lib && cargo generate-lockfile)
+
+[dependencies]
+serde_json = "1"
+# The keeper itself. It sits inside this directory because the builder copies
+# only this directory into its sandbox.
+maker-keeper-core = { path = "core" }
+# Staged by the builder from the same logos-rust-sdk revision its code
+# generator comes from.
+logos-rust-sdk = { path = "../logos-rust-sdk-src" }

@@ -1,0 +1,17 @@
+# The command-line tool and the shared core. The Logos module itself is the
+# standalone crate in rust-lib/ (built by logos-module-builder); the core lives
+# inside it, at rust-lib/core, because the builder copies only that directory
+# into its sandbox.
+[workspace]
+resolver = "2"
+members = ["rust-lib/core", "cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/yeziR4/maker-keeper"
+
+[profile.release]
+opt-level = 2
+strip = true
