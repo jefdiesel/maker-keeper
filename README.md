@@ -16,9 +16,9 @@ Read this before relying on it.
 
 | Part | State |
 |---|---|
-| Core engine, CLI, mock maker | Built. 48 tests pass on Windows; the end-to-end demo passes over loopback TCP. |
-| Unix-socket transport (what a real maker uses) | Written and tested in CI on Linux and macOS only. Not run locally. |
-| Logos module (`maker_keeper`) | The Rust crate compiles against a scaffold produced by Logos's own generator code. The full `nix build .#lgx` and loading it in `logoscore` run in CI and have **not** been run yet. |
+| Core engine, CLI, mock maker | Built. The test suite passes in CI on Linux, macOS and Windows, and the end-to-end demo passes on Linux and macOS. |
+| Unix-socket transport (what a real maker uses) | Tested in CI on Linux and macOS. |
+| Logos module (`maker_keeper`) | CI builds the `.lgx` package with `nix build .#lgx`, installs and loads it in `logoscore`, and calls `configure`, `tick` and `verify_journal` against the mock maker over a Unix socket; the mock then shows the offer the module published. |
 | A real maker on a public testnet | **Not tested.** Every test here runs against the bundled mock, which implements the maker's documented API contract, not the maker itself. |
 
 The mock follows `docs/api/README.md` of `lez-atomic-swaps` v0.4.3 and the wire
