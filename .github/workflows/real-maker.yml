@@ -1,0 +1,92 @@
+name: real maker
+
+# Runs maker-keeper against Gateway's real Maker Node instead of the mock.
+#
+# Gateway's release ships its whole swap stack as arm64 Docker images: a
+# private LEZ devnet, Bitcoin regtest, Zcash regtest and the Maker and Taker
+# Nodes. This job starts that stack on a GitHub arm64 runner, then drives the
+# keeper against the Maker's owner socket (scripts/real-maker.sh).
+#
+# It is a private devnet, not the public testnet.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [real-maker]
+
+permissions:
+  contents: read
+
+env:
+  STACK_REPO: gateway-fm/lez-atomic-swaps
+  STACK_TAG: v0.4.3
+
+jobs:
+  real-maker:
+    name: keeper against Gateway's Maker Node (${{ github.event.repository.name }})
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Host
+        run: |
+          uname -m; nproc; free -g | sed -n 1,2p; df -h / | sed -n 1,2p
+          docker version --format 'docker {{.Server.Version}}'; docker compose version
+          bash --version | head -1
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
+
+      - name: Static build of the keeper
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p maker-keeper --features mock --target aarch64-unknown-linux-musl
+          mkdir -p bin
+          cp target/aarch64-unknown-linux-musl/release/maker-keeper target/aarch64-unknown-linux-musl/release/maker-keeper-mock bin/
+          file bin/maker-keeper
+          ./bin/maker-keeper --version || true
+
+      - name: Download Gateway's release bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq jq xxd >/dev/null
+          mkdir stack && cd stack
+          gh release download "$STACK_TAG" -R "$STACK_REPO" -p "lez-swap-stack-$STACK_TAG-arm64.tar.gz" -p "lez-swap-stack-$STACK_TAG-arm64.tar.gz.sha256"
+          sha256sum -c "lez-swap-stack-$STACK_TAG-arm64.tar.gz.sha256"
+          tar -xzf "lez-swap-stack-$STACK_TAG-arm64.tar.gz"
+          cat "lez-swap-stack-$STACK_TAG-arm64/release.env"
+
+      - name: Start the stack (devnet, chains, Maker and Taker Nodes)
+        working-directory: stack/lez-swap-stack-${{ env.STACK_TAG }}-arm64
+        run: |
+          set -euo pipefail
+          ./scripts/start.sh --quick
+          docker ps --format 'table {{.Names}}\t{{.Status}}\t{{.Image}}'
+          docker volume ls --format '{{.Name}}' | grep -i maker
+          df -h / | sed -n 1,2p
+
+      - name: Drive the keeper against the real maker
+        run: bash scripts/real-maker.sh bin real-maker-out
+
+      - name: Maker Node log (tail)
+        if: always()
+        run: |
+          docker logs --tail 400 lez-maker-node > maker-node.log 2>&1 || true
+          docker exec lez-maker-node sh -c 'tail -n 300 /run/lez/maker/node.log' > maker-node-own.log 2>&1 || true
+          tail -n 60 maker-node-own.log || true
+          sudo chmod -R a+rX real-maker-out || true
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-maker-run
+          path: |
+            real-maker-out/
+            !real-maker-out/kb/maker-keeper
+            !real-maker-out/kb/maker-keeper-mock
+            maker-node.log
+            maker-node-own.log
