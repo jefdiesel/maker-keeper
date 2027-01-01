@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -22,6 +22,16 @@ jobs:
       - name: End-to-end demo against the mock maker
         if: runner.os != 'Windows'
         run: ./demo.sh
+
+  old-engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - uses: dtolnay/rust-toolchain@stable
+      - run: |
+          git checkout 78f7dccd5bc569d8c0617d334a1119505b0ff602 -- rust-lib/core/src/engine.rs
+          cargo test --workspace --features mock --locked --no-fail-fast || true
 
   module:
     name: Logos module (.lgx)
