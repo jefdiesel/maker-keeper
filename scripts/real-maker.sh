@@ -16,7 +16,9 @@
 set -uo pipefail
 
 BIN_DIR="$(cd "${1:?usage: real-maker.sh BIN_DIR [OUT_DIR]}" && pwd)"
-OUT="${2:-$PWD/real-maker-out}"
+OUT="${2:-real-maker-out}"
+mkdir -p "$OUT"
+OUT="$(cd "$OUT" && pwd)" # Docker only mounts absolute paths
 MAKER="${MAKER_CONTAINER:-lez-maker-node}"
 SOCK_VOL="${MAKER_SOCKET_VOLUME:-lez-maker-socket}"
 SOCK=/run/lez/maker/node.sock
