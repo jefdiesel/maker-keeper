@@ -76,6 +76,8 @@ jobs:
         if: always()
         run: |
           docker logs --tail 400 lez-maker-node > maker-node.log 2>&1 || true
+          docker logs lez-taker-node 2>&1 | grep -v -E 'delivery_module|chat_module|libp2p' | tail -n 600 > taker-node.log || true
+          docker logs lez-maker-node 2>&1 | grep -v -E 'delivery_module|chat_module|libp2p' | tail -n 600 > maker-node-quiet.log || true
           docker exec lez-maker-node sh -c 'tail -n 300 /run/lez/maker/node.log' > maker-node-own.log 2>&1 || true
           tail -n 60 maker-node-own.log || true
           sudo chmod -R a+rX real-maker-out || true
@@ -90,3 +92,5 @@ jobs:
             !real-maker-out/kb/maker-keeper-mock
             maker-node.log
             maker-node-own.log
+            maker-node-quiet.log
+            taker-node.log

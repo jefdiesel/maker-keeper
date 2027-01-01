@@ -89,7 +89,7 @@ pair = "$ROUTE_PAIR"
 direction = "$ROUTE_DIRECTION"
 target_offers = 1
 renew_before_seconds = 120
-minimum_foreign_units = 1000
+minimum_foreign_units = 100000
 maximum_foreign_units = $1
 offer_ttl_seconds = 600
 
@@ -102,10 +102,12 @@ min_change_bps = 10
 CFG
   chmod 0644 "$OUT/kb/keeper.toml"
 }
-# The devnet gives the maker 2,000,000 LEZ units. At about 99.5 LEZ units per
-# 1000 sat, an offer of up to 100,000 sat needs 9,950,000: more than it has.
-write_config 100000
-write_price 100000
+# The devnet gives the maker 2,000,000 LEZ units. At about 0.995 LEZ units per
+# sat, an offer of up to 5,000,000 sat needs 4,975,000: more than it has.
+# (Amounts stay in the hundreds of thousands of sat because the Taker refuses
+# a Bitcoin lock whose fee is more than 5% of the amount.)
+write_config 5000000
+write_price 1000
 
 say "the maker's own answers before the keeper touches it (raw)"
 for call in 'maker_health {}' 'maker_pair_list {}' 'maker_local_price_list {}' \
@@ -138,8 +140,8 @@ else
 fi
 raw maker_pair_list '{}' > "$OUT/raw/after-guard-maker_pair_list.json"
 
-say "the operator lowers the largest offer to 5,000 sat, which the balance covers"
-write_config 5000
+say "the operator lowers the largest offer to 500,000 sat, which the balance covers"
+write_config 500000
 
 say "tick 1: save the route's terms and publish one offer"
 keeper tick 2>&1 | tee "$OUT/tick-1.txt"
@@ -168,7 +170,7 @@ else
 fi
 
 say "reprice: the reference price moves 5%, the keeper replaces the offer"
-write_price 105000
+write_price 1050
 keeper tick 2>&1 | tee "$OUT/tick-3.txt"
 tick3=${PIPESTATUS[0]}
 after3="$(active_keeper_offers)"
@@ -201,8 +203,12 @@ tk() { # tk METHOD PARAM_JSON, on the Taker's own socket
     --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":[$2]}" http://localhost/
 }
 route_json="{\"pair\":\"$ROUTE_PAIR\",\"direction\":\"$ROUTE_DIRECTION\"}"
+tk taker_health '{"schema_version":1}' > "$OUT/raw/taker-health.json" 2>&1
+echo "  taker_health: $(head -c 500 "$OUT/raw/taker-health.json")"
+tk taker_wallet_balances_v1 '{"schema_version":1}' > "$OUT/raw/taker-balances.json" 2>&1
+echo "  taker balances: $(head -c 500 "$OUT/raw/taker-balances.json")"
 take_offer="$(echo "$after5" | head -1)"
-take_units=5000
+take_units=500000
 swap_id=""
 swap_state="not started"
 if [[ -z "$take_offer" || "${SKIP_SWAP:-0}" == 1 ]]; then
@@ -231,6 +237,8 @@ else
     if [[ -z "$swap_id" ]]; then
       bad "the Taker could not start the swap"
       head -c 900 "$OUT/raw/taker-initiate.json"; echo
+      echo "  Taker log (its own lines, last 40):"
+      docker logs "$TAKER" 2>&1 | grep -v -E 'delivery_module|chat_module|libp2p' | tail -n 40 | cut -c1-400
     else
       ok "swap started: $swap_id"
       tk taker_swap_lock_v1 "{\"schema_version\":1,\"swap_id\":\"$swap_id\"}" > "$OUT/raw/taker-lock.json" 2>&1
