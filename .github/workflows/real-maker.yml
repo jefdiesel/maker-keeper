@@ -12,7 +12,7 @@ name: real maker
 on:
   workflow_dispatch:
   push:
-    branches: [real-maker]
+    branches: [main, real-maker]
 
 permissions:
   contents: read

@@ -19,12 +19,46 @@ Read this before relying on it.
 | Core engine, CLI, mock maker | Built. The test suite passes in CI on Linux, macOS and Windows, and the end-to-end demo passes on Linux and macOS. |
 | Unix-socket transport (what a real maker uses) | Tested in CI on Linux and macOS. |
 | Logos module (`maker_keeper`) | CI builds the `.lgx` package with `nix build .#lgx`, installs and loads it in `logoscore`, and calls `configure`, `tick` and `verify_journal` against the mock maker over a Unix socket; the mock then shows the offer the module published. |
-| A real maker on a public testnet | **Not tested.** Every test here runs against the bundled mock, which implements the maker's documented API contract, not the maker itself. |
+| A real maker on a private devnet | **Tested in CI** (the `real maker` workflow). The CLI runs against Gateway's Maker Node v0.4.3 on Gateway's own release stack: a private LEZ devnet, Bitcoin regtest, and the Maker and Taker Nodes. See below. |
+| The Logos module against a real maker | **Not tested.** The module shares the engine the CLI uses, but only the CLI has been run against the real maker. |
+| A real maker on a public testnet | **Not tested.** Gateway's released maker targets LEZ v0.2; the public testnet runs v0.4. |
+| Weeks of unattended running | **Not tested.** The longest run against the real maker is a few minutes. |
 
-The mock follows `docs/api/README.md` of `lez-atomic-swaps` v0.4.3 and the wire
-types in its Rust source. Where the real maker differs, the keeper will need
-fixing; the first run against a real maker should start with `status`, which
-changes nothing.
+### What the real-maker run checks
+
+[`scripts/real-maker.sh`](scripts/real-maker.sh) drives the keeper against the
+Maker Node's owner socket and confirms each step by asking the maker itself
+(`maker_offer_list`, `swap_history`), not by trusting the keeper's own output:
+
+1. **Inventory guard.** An offer larger than the maker's LEZ balance is not
+   published; the route is paused with a critical alert.
+2. **Publish.** With terms the balance covers, the keeper saves the route and
+   publishes one offer.
+3. **Idle tick.** A second tick changes nothing.
+4. **Reprice.** The reference price moves 5%; the keeper withdraws the offer
+   and publishes one at the new price.
+5. **Pause and resume.** The offer is withdrawn on pause and published again
+   on resume.
+6. **A real swap.** The Taker Node discovers the keeper's offer over the
+   network, takes it (500,000 sat for LEZ) and the two Nodes settle it on both
+   chains. Meanwhile the keeper counts the open swap, publishes a fresh offer
+   to replace the taken one, and records the swap and its transactions in the
+   journal and the operating report.
+7. **Journal.** The hash chain verifies at the end.
+
+The workflow needs no server: Gateway's images are arm64, and it runs them on
+GitHub's `ubuntu-24.04-arm` runner. Each run uploads the keeper's output, its
+journal and report, and every raw answer of the maker as the `real-maker-run`
+artifact. To run it yourself on an arm64 machine with Docker, start Gateway's
+bundle with `./scripts/start.sh --quick`, build the keeper for
+`aarch64-unknown-linux-musl`, and run `scripts/real-maker.sh BIN_DIR`.
+
+The first real-maker runs needed no change to the keeper: the mock, written
+from `docs/api/README.md` of `lez-atomic-swaps` v0.4.3, matched the real
+maker on everything the run exercises. One thing the run did teach: on this
+stack the Taker would not start a 5,000 sat swap (it answered `Taker
+dependency unavailable`), while a 500,000 sat one went through, so route
+bounds should be set with the Bitcoin lock fee in mind.
 
 ## What it adds
 
