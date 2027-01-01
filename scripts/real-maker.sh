@@ -138,8 +138,8 @@ else
 fi
 raw maker_pair_list '{}' > "$OUT/raw/after-guard-maker_pair_list.json"
 
-say "the operator lowers the largest offer to 10,000 sat, which the balance covers"
-write_config 10000
+say "the operator lowers the largest offer to 5,000 sat, which the balance covers"
+write_config 5000
 
 say "tick 1: save the route's terms and publish one offer"
 keeper tick 2>&1 | tee "$OUT/tick-1.txt"
@@ -193,11 +193,106 @@ tick5=${PIPESTATUS[0]}
 after5="$(active_keeper_offers)"
 if [[ $tick5 -eq 0 && -n "$after5" ]]; then ok "active again: $(echo "$after5" | tr '\n' ' ')"; else bad "no active keeper offer after resume (exit $tick5)"; fi
 
+say "a real swap: the Taker Node takes the keeper's offer (BTC for LEZ)"
+TAKER="${TAKER_CONTAINER:-lez-taker-node}"
+tk() { # tk METHOD PARAM_JSON, on the Taker's own socket
+  docker exec "$TAKER" curl -sS --max-time 1440 --unix-socket /run/lez/taker/node.sock \
+    -H 'content-type: application/json' \
+    --data "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":[$2]}" http://localhost/
+}
+route_json="{\"pair\":\"$ROUTE_PAIR\",\"direction\":\"$ROUTE_DIRECTION\"}"
+take_offer="$(echo "$after5" | head -1)"
+take_units=5000
+swap_id=""
+swap_state="not started"
+if [[ -z "$take_offer" || "${SKIP_SWAP:-0}" == 1 ]]; then
+  bad "no keeper offer to take; the swap was not tried"
+else
+  offer_view=""
+  for _ in $(seq 1 20); do
+    tk taker_offer_list_v1 "{\"schema_version\":1,\"route\":$route_json}" > "$OUT/raw/taker-offer-list.json" 2>/dev/null
+    offer_view="$(jq -c --arg id "$take_offer" '.result.offers[]? | select(.offer.id == $id)' "$OUT/raw/taker-offer-list.json" 2>/dev/null | head -1)"
+    [[ -n "$offer_view" ]] && break
+    sleep 3
+  done
+  if [[ -z "$offer_view" ]]; then
+    bad "the Taker did not discover the keeper's offer $take_offer"
+    head -c 600 "$OUT/raw/taker-offer-list.json"; echo
+  else
+    ok "the Taker discovered the keeper's offer $take_offer over the network"
+    maker_identity="$(jq -c '.maker_identity' <<<"$offer_view")"
+    envelope_sha="$(jq -c '.signed_envelope_sha256' <<<"$offer_view")"
+    lez_units="$(jq -r --argjson u "$take_units" '.offer.price | ($u * .lez_units_per_lot / .foreign_units_per_lot | floor)' <<<"$offer_view")"
+    echo "  the offer quotes $lez_units LEZ units for $take_units sat"
+    tk taker_swap_initiate_v1 "{\"schema_version\":1,\"request_id\":\"mk-check-take-$(date +%s)\",\"offer_id\":\"$take_offer\",\"route\":$route_json,
+      \"maker_identity\":$maker_identity,\"signed_envelope_sha256\":$envelope_sha,\"foreign_units\":$take_units,\"expected_lez_units\":$lez_units}" \
+      > "$OUT/raw/taker-initiate.json" 2>&1
+    swap_id="$(jq -r '.result.swap.swap_id // empty' "$OUT/raw/taker-initiate.json" 2>/dev/null)"
+    if [[ -z "$swap_id" ]]; then
+      bad "the Taker could not start the swap"
+      head -c 900 "$OUT/raw/taker-initiate.json"; echo
+    else
+      ok "swap started: $swap_id"
+      tk taker_swap_lock_v1 "{\"schema_version\":1,\"swap_id\":\"$swap_id\"}" > "$OUT/raw/taker-lock.json" 2>&1
+      head -c 300 "$OUT/raw/taker-lock.json"; echo
+    fi
+  fi
+fi
+
+if [[ -n "$swap_id" ]]; then
+  say "the keeper keeps ticking while the two Nodes settle the swap"
+  deadline=$(( $(date +%s) + ${SWAP_WAIT_SECONDS:-2400} ))
+  claimed=0; n=0; saw_open=0; replacement=""
+  : > "$OUT/swap-ticks.txt"
+  while (( $(date +%s) < deadline )); do
+    n=$((n + 1))
+    tk taker_swap_monitor_v1 "{\"schema_version\":1,\"swap_id\":\"$swap_id\"}" > "$OUT/raw/taker-monitor-last.json" 2>/dev/null
+    swap_state="$(jq -r '.result.state // "?"' "$OUT/raw/taker-monitor-last.json" 2>/dev/null)"
+    generation="$(jq -r '.result.progress_generation // empty' "$OUT/raw/taker-monitor-last.json" 2>/dev/null)"
+    maker_side="$(raw maker_actor_monitor_v1 "{\"id\":\"$swap_id\"}" | jq -r '.result | "\(.schedule_state // "?") \(.progress.observation // "-")"' 2>/dev/null)"
+    maker_phase="$(raw swap_history '{}' | jq -r --arg id "$swap_id" '.result[]? | select(.id == $id) | .phase' 2>/dev/null)"
+    { echo "---- tick during swap $n  $(date -u +%T)  taker: $swap_state  maker: $maker_side  phase: $maker_phase"; keeper tick 2>&1; } >> "$OUT/swap-ticks.txt"
+    open_now="$(grep '^open swaps:' "$OUT/swap-ticks.txt" | tail -1 | awk '{print $3}')"
+    [[ "${open_now:-0}" -ge 1 ]] && saw_open=1
+    now_active="$(active_keeper_offers | head -1)"
+    [[ -n "$now_active" && "$now_active" != "$take_offer" ]] && replacement="$now_active"
+    echo "$(date -u +%T) taker: $swap_state | maker: $maker_side | phase: $maker_phase | keeper sees $open_now open, active offer: ${now_active:-none}"
+    if [[ "$swap_state" == "claim_available" && "$claimed" == 0 && -n "$generation" ]]; then
+      tk taker_swap_claim_v1 "{\"schema_version\":1,\"request_id\":\"mk-check-claim-$(date +%s)\",\"swap_id\":\"$swap_id\",\"expected_generation\":$generation}" | head -c 300; echo
+      claimed=1
+    fi
+    case "$swap_state" in completed|refunded|attention_required) break ;; esac
+    sleep 20
+  done
+  keeper tick > "$OUT/tick-after-swap.txt" 2>&1
+  sleep 5
+  keeper tick >> "$OUT/tick-after-swap.txt" 2>&1
+  tail -n 25 "$OUT/tick-after-swap.txt"
+  sudo chmod -R a+rX "$OUT/state" 2>/dev/null || true
+  raw swap_history '{}' > "$OUT/raw/after-swap-swap_history.json"
+  raw maker_wallet_balances_v1 '{}' > "$OUT/raw/after-swap-maker_wallet_balances_v1.json"
+  raw maker_offer_list '{}' > "$OUT/raw/after-swap-maker_offer_list.json"
+  echo "maker swap_history: $(head -c 600 "$OUT/raw/after-swap-swap_history.json")"
+  echo "maker balances:     $(head -c 600 "$OUT/raw/after-swap-maker_wallet_balances_v1.json")"
+
+  if [[ "$swap_state" == "completed" ]]; then ok "the swap completed on both chains"; else bad "the swap ended as: $swap_state"; fi
+  if [[ "$saw_open" == 1 ]]; then ok "the keeper counted the open swap while it ran"; else bad "the keeper never reported an open swap"; fi
+  if [[ -n "$replacement" ]]; then ok "the keeper published a fresh offer after the first was taken: $replacement"; else bad "no fresh keeper offer appeared after the first was taken"; fi
+  if grep -q "\"swap_seen\".*$swap_id\|$swap_id.*\"swap_seen\"" "$OUT/state/journal.jsonl" 2>/dev/null; then ok "the journal recorded the swap"; else bad "the journal has no swap_seen record for $swap_id"; fi
+  if [[ "$swap_state" == "completed" ]]; then
+    if grep -q "swap_finished" "$OUT/state/journal.jsonl" 2>/dev/null; then ok "the journal recorded the swap's end"; else bad "the journal has no swap_finished record"; fi
+  fi
+fi
+
 say "journal and report"
 if keeper journal verify 2>&1 | tee "$OUT/journal-verify.txt"; then ok "journal chain verifies"; else bad "journal verify failed"; fi
 keeper report --output /state/report.md > "$OUT/report.txt" 2>&1 || bad "report failed"
 cp "$OUT/state/report.md" "$OUT/report.md" 2>/dev/null || true
-sed -n '1,60p' "$OUT/report.md" 2>/dev/null || true
+sed -n '1,80p' "$OUT/report.md" 2>/dev/null || true
+cp "$OUT/state/journal.jsonl" "$OUT/journal.jsonl" 2>/dev/null || true
+if [[ -n "$swap_id" ]]; then
+  if grep -q "$swap_id" "$OUT/report.md" 2>/dev/null; then ok "the operating report lists the swap"; else bad "the operating report does not list swap $swap_id"; fi
+fi
 
 say "the maker's own answers after the run (raw)"
 for method in maker_health maker_pair_list maker_local_price_list maker_offer_list; do
