@@ -67,7 +67,8 @@ active_keeper_offers() { # ids of active offers the keeper owns on the route
        | .offer.id | select(startswith("mk-"))'
 }
 
-cat > "$OUT/kb/keeper.toml" <<CFG
+write_config() { # write_config MAXIMUM_FOREIGN_UNITS
+  cat > "$OUT/kb/keeper.toml" <<CFG
 [maker]
 socket = "$SOCK"
 timeout_seconds = 120
@@ -88,8 +89,8 @@ pair = "$ROUTE_PAIR"
 direction = "$ROUTE_DIRECTION"
 target_offers = 1
 renew_before_seconds = 120
-minimum_foreign_units = 10000
-maximum_foreign_units = 100000
+minimum_foreign_units = 1000
+maximum_foreign_units = $1
 offer_ttl_seconds = 600
 
 [route.price]
@@ -99,7 +100,11 @@ spread_bps = 50
 foreign_units_per_lot = 1000
 min_change_bps = 10
 CFG
-chmod 0644 "$OUT/kb/keeper.toml"
+  chmod 0644 "$OUT/kb/keeper.toml"
+}
+# The devnet gives the maker 2,000,000 LEZ units. At about 99.5 LEZ units per
+# 1000 sat, an offer of up to 100,000 sat needs 9,950,000: more than it has.
+write_config 100000
 write_price 100000
 
 say "the maker's own answers before the keeper touches it (raw)"
@@ -122,6 +127,19 @@ fi
 say "keeper status (reads only)"
 if keeper status 2>&1 | tee "$OUT/status-1.txt"; then ok "status"; else bad "status failed"; fi
 keeper status --json > "$OUT/status-1.json" 2> "$OUT/status-1.err" || true
+
+say "inventory guard: an offer larger than the maker's LEZ balance is not published"
+keeper tick 2>&1 | tee "$OUT/tick-0-guard.txt"
+guard=${PIPESTATUS[0]}
+if grep -q "inventory_low" "$OUT/tick-0-guard.txt" && [[ -z "$(active_keeper_offers)" ]]; then
+  ok "the keeper held the route back (inventory_low) and the maker lists no offer (exit $guard)"
+else
+  bad "the inventory guard did not hold the route back"
+fi
+raw maker_pair_list '{}' > "$OUT/raw/after-guard-maker_pair_list.json"
+
+say "the operator lowers the largest offer to 10,000 sat, which the balance covers"
+write_config 10000
 
 say "tick 1: save the route's terms and publish one offer"
 keeper tick 2>&1 | tee "$OUT/tick-1.txt"
